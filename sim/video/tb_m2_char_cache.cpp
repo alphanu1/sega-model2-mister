@@ -21,6 +21,7 @@
 
 #include "Vm2_char_cache.h"
 #include "verilated.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -324,6 +325,38 @@ int main(int argc, char **argv) {
     } else {
       std::printf("  stolen lookup: asked again and returned the right word\n");
     }
+    settle();
+  }
+
+  // A RUN OF GLYPH WRITES MUST NOT STARVE THE FETCH. The bridge holds `inval`
+  // for a whole write and Model2.sv for 16 cycles after it, so a copy loop
+  // holds it for a millisecond, the index stepping. Every lookup of another
+  // line must still be answered promptly -- and a line fetched while it is
+  // being written must not be left cached.
+  {
+    int worst = 0; const uint32_t W = 0x9000;
+    d->inval = 1;
+    for (int n = 0; n < 200; ++n) {
+      const uint32_t A = 0x3000 + 4 * n;
+      d->v_req = 1; d->v_addr = A;
+      int t = 0; uint32_t got = ~ref(A);
+      for (; t < 2000; ++t) {
+        d->inval_idx = (LINE(W + 4 * ((n * 60 + t) / 40)) >> 2) & 0x1fff;
+        tick(); if (d->v_ack) { got = d->v_data; break; }
+      }
+      d->v_req = 0; tick(); tick(); ++checks;
+      if (got != ref(A)) { if (fails < 5) std::printf("  FAIL: lookup under a run of writes: %s\n", t == 2000 ? "never answered" : "wrong word"); ++fails; if (t == 2000) break; }
+      worst = std::max(worst, t);
+    }
+    // the line under the write itself: answered, and gone again afterwards
+    const uint32_t L = 0x5000; d->inval_idx = (LINE(L) >> 2) & 0x1fff;
+    for (int i = 0; i < 40; ++i) tick();
+    d->v_req = 1; d->v_addr = L; bool ok = false;
+    for (int i = 0; i < 2000 && !ok; ++i) { tick(); ok = d->v_ack; }
+    d->v_req = 0; tick(); settle(30); d->inval = 0; settle();
+    const unsigned long long before = mem_reqs; read_word(L, 3); ++checks;
+    if (!ok || mem_reqs == before) { std::printf("  FAIL: the line being written %s\n", ok ? "stayed cached" : "was never answered"); ++fails; }
+    std::printf("  run of writes: slowest lookup %d cycles\n", worst);
     settle();
   }
 
