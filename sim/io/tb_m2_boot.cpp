@@ -261,6 +261,132 @@ static bool     g_pal_seen[8192];
 static uint8_t g_xlat[96];
 static bool    g_xlat_seen[96];
 
+// ------------------------------------------------------------------ R916
+// THE LINK BOARD'S DDR3 (m2_comm through m2_ddr3, LINK_EN=1 builds). A DDRAM
+// model -- BUSY at random, a random read latency -- whose comm page (byte
+// 0x30800000) is a file when M2_LINK_MEM names one, so a running m2link
+// (--mem FILE) is the board's other half. M2_LINK=1 is the OSD's Link board:
+// On. Every access the i960 makes to 0x01a00000-0x01a1ffff is counted, the
+// register ones logged, as the MAME tap in study R916 logged them.
+#include <deque>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unordered_map>
+namespace m2lk {
+constexpr uint32_t kComm = 0x06100000;
+std::unordered_map<uint32_t, uint64_t> ddr;
+uint8_t *page = nullptr;
+struct Rd { uint32_t addr; int left, wait; };
+std::deque<Rd> rq;
+uint32_t wr_addr = 0; int wr_left = 0;
+bool tick_req = false, sel_prev = false;
+uint64_t cn_w = 0, fg_w = 0, fg_r = 0, ram_r = 0, ram_w = 0, logged = 0;
+uint64_t held_cyc = 0, held_max = 0, held_run = 0, vbls = 0, tick_evts = 0; uint8_t last_te = 0;
+uint64_t rng = 0x9e3779b97f4a7c15ull;
+uint32_t rnd() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return uint32_t(rng); }
+uint64_t rd64(uint32_t w) {
+  if (page && w >= kComm && w < kComm + 0x1600) { uint64_t v; std::memcpy(&v, page + size_t(w - kComm) * 8, 8); return v; }
+  auto it = ddr.find(w); return it == ddr.end() ? ~0ull : it->second;
+}
+void wr64(uint32_t w, uint64_t v, uint8_t be) {
+  uint64_t o = rd64(w);
+  for (int i = 0; i < 8; i++) if (be >> i & 1) o = (o & ~(0xffull << (8 * i))) | (v & (0xffull << (8 * i)));
+  if (page && w >= kComm && w < kComm + 0x1600) std::memcpy(page + size_t(w - kComm) * 8, &o, 8);
+  else ddr[w] = o;
+}
+void open_page(const char *path) {
+  const int fd = ::open(path, O_RDWR | O_CREAT, 0644);
+  if (fd < 0 || ::ftruncate(fd, 0xb000) != 0) { std::printf("  M2_LINK_MEM: cannot open %s\n", path); return; }
+  void *p = ::mmap(nullptr, 0xb000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (p == MAP_FAILED) return;
+  page = static_cast<uint8_t *>(p);
+  std::memset(page, 0xff, 0xb000);   // DDR3 at power-on: anything
+}
+// After a clk_mem rising edge: the inputs for the coming cycle.
+template <class D> void tick(D *d, uint64_t frame) {
+  if (tick_req) {   // per vblank: the core's tick events since the last (8-bit count)
+    ++vbls;
+    const uint8_t te = uint8_t(rd64(kComm + 0x800));
+    if (rd64(kComm + 0x800) >> 48 == 0x4C02) { tick_evts += uint8_t(te - last_te); last_te = te; }
+  }
+  if (d->comm_stall_o) { ++held_cyc; if (++held_run > held_max) held_max = held_run; } else held_run = 0;
+  d->comm_tick = tick_req; tick_req = false;
+  const bool busy = (rnd() % 100) < 10;
+  d->DDRAM_BUSY = busy;
+  d->DDRAM_DOUT_READY = 0;
+  if (!rq.empty() && rq.front().wait <= 0) {
+    Rd &r = rq.front();
+    d->DDRAM_DOUT = rd64(r.addr); d->DDRAM_DOUT_READY = 1; r.addr++;
+    if (--r.left == 0) rq.pop_front();
+  }
+  for (auto &r : rq) r.wait--;
+  d->eval();
+  if (!busy && d->DDRAM_WE) {
+    if (wr_left == 0) { wr_addr = d->DDRAM_ADDR; wr_left = d->DDRAM_BURSTCNT ? d->DDRAM_BURSTCNT : 1; }
+    wr64(wr_addr++, d->DDRAM_DIN, d->DDRAM_BE); --wr_left;
+  } else if (!busy && d->DDRAM_RD) {
+    rq.push_back({uint32_t(d->DDRAM_ADDR), d->DDRAM_BURSTCNT ? d->DDRAM_BURSTCNT : 1, 5 + int(rnd() % 25)});
+  }
+  // the i960's accesses to the window (obs_io_addr is the low 24 bits)
+  const bool sel = d->obs_io_sel && (d->obs_io_addr >> 17) == (0x01a00000u >> 17 & 0x7f);
+  if (sel && !sel_prev) {
+    const uint32_t a = d->obs_io_addr & 0xffff;
+    if ((a & ~3u) == 0x4000) {
+      if (d->obs_io_we) {
+        ++((d->obs_io_addr & 2) ? fg_w : cn_w);   // CN is byte 0, FG byte 2 (stob)
+      } else ++fg_r;
+      if (logged < 40 || (d->obs_io_we && logged < 400)) {
+        ++logged;
+        std::printf("    LINK f%llu %s 0x01a%05x %08x\n", (unsigned long long)frame, d->obs_io_we ? "W" : "R",
+                    a | 0x10000 * ((d->obs_io_addr >> 16) & 1), (unsigned)(d->obs_io_we ? d->obs_io_wdata : d->obs_io_rdata));
+      }
+    } else if (a < 0x4000) ++(d->obs_io_we ? ram_w : ram_r);
+  }
+  sel_prev = sel;
+}
+// R916 on 2A: Sega Rally's own LINK ID (work byte 0x20201b: 0 NOTLINK, 1 MASTER,
+// 2-4 SLAVE, 5 RELAY; set in the test menu on the board) given by M2_RALLY_LINKID
+// as the boot's COMMUNICATION BOARD CHECKING (srallyc, run at 0x5ab5d0) starts,
+// and the game's link state logged as it changes: the step (0x20209c), the
+// cabinet's id and count as the game took them (0x20a534 / 0x20a581).
+template <class D> void rally(D *d, uint64_t frame) {
+  static const int id = std::getenv("M2_RALLY_LINKID") ? std::atoi(std::getenv("M2_RALLY_LINKID")) : -1;
+  if (id < 0) return;
+  auto rb = [](uint32_t a) { const uint32_t w = 0x12a0000u + ((a - 0x200000u) >> 1); return uint8_t(mem[w] >> (8 * (a & 1))); };
+  const uint32_t ip = d->obs_ip;
+  static bool seen = false;
+  if (ip >= 0x5ab5d0 && ip < 0x5ab670) {
+    uint16_t &m = mem[0x12a0000u + (0x201bu >> 1)];
+    m = uint16_t((m & 0xff) | id << 8);
+    if (!seen) { seen = true; std::printf("    RALLY f%llu: COMMUNICATION BOARD CHECKING, LINK ID %d\n", (unsigned long long)frame, id); }
+  }
+  // M2_RALLY_SKIP=1: the notices before the check (main step 0x202098 = 0) wait
+  // 240 and 600 frames on 0x2021f4; cut to a few. Nothing else is touched.
+  static const bool skip = std::getenv("M2_RALLY_SKIP") != nullptr;
+  if (skip && !seen && frame > 20 && rb(0x202098) == 0) {
+    uint16_t &t = mem[0x12a0000u + (0x21f4u >> 1)];
+    if (t > 3 && t <= 0x258 && mem[0x12a0000u + (0x21f6u >> 1)] == 0) t = 3;
+  }
+  static uint32_t last = ~0u;
+  const uint32_t st = rb(0x20209c) | rb(0x20a580) << 8 | rb(0x20a581) << 16 | uint32_t(rb(0x20a534)) << 24;
+  if (seen && st != last) {
+    last = st;
+    std::printf("    RALLY f%llu: step %u, type %u, cabinets %u, id %u\n", (unsigned long long)frame,
+                st & 255, st >> 8 & 255, st >> 16 & 255, st >> 24);
+  }
+}
+template <class D> void report(D *d) {
+  std::printf("  LINK BOARD: CN writes %llu, FG writes %llu, register reads %llu, RAM reads %llu, writes %llu; "
+              "cn %d zfg %d\n", (unsigned long long)cn_w, (unsigned long long)fg_w, (unsigned long long)fg_r,
+              (unsigned long long)ram_r, (unsigned long long)ram_w, d->comm_cn_o, d->comm_zfg_o);
+  std::printf("  LINK BOARD: %llu vblanks, %llu processed by the board; the i960 held %llu cycles in all, longest %llu\n",
+              (unsigned long long)vbls, (unsigned long long)tick_evts, (unsigned long long)held_cyc, (unsigned long long)held_max);
+  const uint64_t h0 = rd64(kComm), h2 = rd64(kComm + 2), st = rd64(kComm + 0x800);
+  std::printf("  LINK BOARD: shared 0x00-0x07 %016llx, 0x10-0x17 %016llx, status %016llx\n",
+              (unsigned long long)h0, (unsigned long long)h2, (unsigned long long)st);
+}
+} // namespace m2lk
+
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   uint64_t max_instr = 3'000'000;
@@ -380,6 +506,13 @@ int main(int argc, char **argv) {
         // boot sweep makes it on the 2A board (R852)
         for (size_t i = 0; i < 0x40000; i++) mem[0x1690000 + i] = 0;
         std::printf("  A2: samples moved to word 0x1A00000; 2A bases tex 0x%x poly 0x%x\n", G_TEX, G_POLY);
+      }
+      // R916 (R725's layout): Daytona Revision A's polygon ROM past 13 MB is
+      // appended after the '93 image's end; the loader puts it at GAME_POLYX.
+      if (std::getenv("M2_REVA")) {
+        for (size_t w = 0; w < 0x180000 && 0x15F0000 + w < nw; ++w) mem[0x1880000 + w] = mem[0x15F0000 + w];
+        for (size_t w = 0x1600000; w < 0x1610000; ++w) mem[w] = 0xffff;
+        std::printf("  REVISION A: polygons 13-16 MB copied to word 0x1880000\n");
       }
       if (std::getenv("M2_VCOP")) {
         for (size_t w = 0; w < 0x20000; ++w) mem[0x1880000 + w] = mem[0x15F0000 + w];
@@ -561,6 +694,11 @@ int main(int argc, char **argv) {
   d = new Vm2_boot_harness;
   d->clk_cpu = 0; d->clk_mem = 0; d->clk_vid = 0; d->ce_pix = 0;
   d->sd2_ack = 0; d->sd2_dout = 0; d->rst_n = 0; d->irq = 0;
+  // R916: the link board (LINK_EN=1 builds): M2_LINK=1 fits it, M2_LINK_MEM
+  // shares its page with an m2link --mem.
+  d->link_fitted = std::getenv("M2_LINK") != nullptr; d->comm_tick = 0; d->DDRAM_BUSY = 0; d->DDRAM_DOUT_READY = 0;
+  if (const char *lm = std::getenv("M2_LINK_MEM")) m2lk::open_page(lm);
+  if (d->link_fitted) std::printf("  LINK BOARD fitted (M2_LINK)%s\n", m2lk::page ? ", page shared with m2link" : "");
   d->sd_ack = 0; d->sd_dout = 0;
 
   // The SDRAM: one word per transaction into sd_dout[15:0], acknowledged for two
@@ -1727,7 +1865,7 @@ int main(int argc, char **argv) {
       d->eval();
       if (d->clk_slow_o && !slow_prev) ++mem_edges;   // the stack's own 48 MHz
       slow_prev = d->clk_slow_o;
-    } else if (m && !mem_prev) { mem_tick(); sd2_tick(); tgp_tick(); geo_tick(); snd_tick(); d->eval(); tgp_sample(); ++mem_edges; }
+    } else if (m && !mem_prev) { mem_tick(); sd2_tick(); tgp_tick(); geo_tick(); snd_tick(); m2lk::rally(d, g_frames_done); m2lk::tick(d, g_frames_done); d->eval(); tgp_sample(); ++mem_edges; }
     // R859: M2_SND_LOG=1 -- every byte across the i8251, with its video frame
     {
       static const bool snd_log = std::getenv("M2_SND_LOG") != nullptr;
@@ -2584,6 +2722,7 @@ int main(int argc, char **argv) {
     if (mem_edges >= next_vbl) {
       next_vbl += VBL; ++vblanks;
       d->irq = 0x1;                       // level, cleared below
+      m2lk::tick_req = true;              // R916: the link board's tick
     } else if (d->irq) {
       static int hold = 0;
       if (++hold > 200) { d->irq = 0; hold = 0; }
@@ -4014,6 +4153,7 @@ int main(int argc, char **argv) {
     }
     std::printf("R650: texture sheets written to %s\n", td);
   }
+  m2lk::report(d);
   std::printf("%s\n", fail ? "FAIL" : "PASS");
   delete d;
   return fail;
