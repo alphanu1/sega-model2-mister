@@ -58,8 +58,8 @@ expect() {
   got_id=$(sed -n 's/.* id \([0-9]*\) of \([0-9]*\).*/\1/p' <<<"$line")
   got_cnt=$(sed -n 's/.* id \([0-9]*\) of \([0-9]*\).*/\2/p' <<<"$line")
   linked=$(field linked "$line"); ok=$(field "rx ok" "$line"); torn=$(field torn "$line"); rep=$(field repeat "$line")
-  smin=$(sed -n 's/.* skew \([0-9]*\)\.\.\([0-9]*\).*/\1/p' <<<"$line")
-  smax=$(sed -n 's/.* skew \([0-9]*\)\.\.\([0-9]*\).*/\2/p' <<<"$line")
+  smin=$(sed -n 's/.* skew \(-\{0,1\}[0-9]*\)\.\.\(-\{0,1\}[0-9]*\).*/\1/p' <<<"$line")
+  smax=$(sed -n 's/.* skew \(-\{0,1\}[0-9]*\)\.\.\(-\{0,1\}[0-9]*\).*/\2/p' <<<"$line")
   local good=1
   [[ "$got_id" == "$id" && "$got_cnt" == "$cnt" && "${linked:-0}" -gt 100 && "${torn:-1}" == 0 ]] || good=0
   [[ $(( ${ok:-0} * 10 )) -ge $(( ${linked:-0} * 9 )) && $(( ${rep:-0} * 50 )) -le ${linked:-0} ]] || good=0
