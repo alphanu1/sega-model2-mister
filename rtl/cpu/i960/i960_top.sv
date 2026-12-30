@@ -704,6 +704,7 @@ module i960_top #(
   logic        tr_sel_add, tr_sel_mul, tr_sel_div, tr_fin;
   /* verilator lint_off UNUSEDSIGNAL */
   logic        tr_start;                         // read only when TRB
+  logic [1:0]  tr_entry;                         // read only when TRB (declared before its use below)
   /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] tr_opa, tr_opb;
   wire         tr_on   = TRB && tr_act;
@@ -807,7 +808,6 @@ module i960_top #(
   logic fp_is_rem;                               // R869: remr
   logic fp_is_mvre;                              // R897: movre (Dead or Alive)
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [1:0] tr_entry;                          // read only when TRB
   /* verilator lint_on UNUSEDSIGNAL */
   wire  vc_on = VC && RL && vc_en;
   wire  fr_on = (VC || FR) && vc_en;               // R865: flushreg's dispatch

@@ -268,6 +268,32 @@ module m2_char_cache #(
     if (ct_we) ctag [mem_addr] <= ct_din;
   end
 
+  // `inval` IS A LEVEL, NOT A PULSE: it is up for the whole of a CPU write and
+  // 16 cycles more, so a game copying glyphs holds it for as long as the copy
+  // runs. Clearing the line on every one of those cycles took the array port
+  // from the fetch for all of them, and no lookup was answered: linked Sega
+  // Rally, copying at the top of the frame, lost its first 15-30 lines of 2D.
+  // The line is cleared when the level rises or its index moves (four cycles,
+  // the index crosses clocks) and once in eight after that; d_kill / bg_kill,
+  // on the level itself, keep it from being filled in between.
+  logic                iv_v, iv_go;
+  logic [IDX_BITS-1:0] iv_idx;
+  logic [2:0]          iv_n;
+  logic                iv_new;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin iv_v <= 1'b0; iv_go <= 1'b0; iv_idx <= '0; iv_n <= '0; iv_new <= 1'b0; end
+    else begin
+      iv_v   <= inval;
+      iv_idx <= inval_idx;
+      if (inval && (!iv_v || inval_idx != iv_idx)) begin
+        iv_n <= '0; iv_new <= 1'b1; iv_go <= 1'b1;
+      end else begin
+        iv_n  <= iv_n + 3'd1;
+        if (iv_n == 3'd3) iv_new <= 1'b0;
+        iv_go <= inval && (iv_new || iv_n == 3'd7);
+      end
+    end
+
   always_comb begin
     // Default: point the arrays at the incoming request so a hit costs one
     // cycle and nothing else.
@@ -294,8 +320,8 @@ module m2_char_cache #(
     end
     // A write to the glyph memory beats anything else wanting the tag port
     // this cycle. Never during the reset sweep, which is clearing them anyway.
-    if (inval && st != S_INIT) begin
-      mem_addr = inval_idx;
+    if (iv_go && st != S_INIT) begin
+      mem_addr = iv_idx;
       ct_we    = 1'b1;
       ct_din   = '0;                       // valid = 0
       cd_we    = 1'b0;
@@ -322,7 +348,7 @@ module m2_char_cache #(
   // fan-out. Cheap, safe, and worth having before the harder split is retried.
   logic h_pulse, m_pulse;
   logic steal_d;
-  wire  steal = (st != S_INIT) && (inval || bg_wr);
+  wire  steal = (st != S_INIT) && (iv_go || bg_wr);
 
   wire hit = ct_q[TAG_BITS] && (ct_q[TAG_BITS-1:0] == tag_r);
 
@@ -349,8 +375,8 @@ module m2_char_cache #(
       // abandon their fill instead. The requester still gets the word it asked
       // for -- its read raced the write and either answer is legitimate -- but
       // nothing stale is cached.
-      if (inval && (inval_idx == idx_r)) d_kill  <= 1'b1;
-      if (inval && (inval_idx == bg_idx)) bg_kill <= 1'b1;
+      if ((inval && (inval_idx == idx_r))  || (iv_go && (iv_idx == idx_r)))  d_kill  <= 1'b1;
+      if ((inval && (inval_idx == bg_idx)) || (iv_go && (iv_idx == bg_idx))) bg_kill <= 1'b1;
 
       case (st)
         // Clear every valid bit before serving anything. Reset has time.
@@ -430,7 +456,7 @@ module m2_char_cache #(
         end
         // One cycle of writing, then on to the next line of the tile. The
         // fourth time round there is nothing left to fetch.
-        BG_WR:   if (!inval || bg_kill) begin
+        BG_WR:   if (!iv_go || bg_kill) begin
           if (bg_n == 2'd3 || bg_kill) begin
             bgst <= BG_IDLE;
           end else begin

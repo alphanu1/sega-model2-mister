@@ -35,7 +35,8 @@ VBUILD  = $(VERILATOR) --cc --exe --build -j 0 $(VFLAGS)
 # R852: the parts of the Model 2A board the harness builds with A2=1 (every
 # boot build compiles them; only A2=1 instantiates them).
 BOOT_2A_RTL := rtl/io/m2_waitst.sv rtl/io/m2_timers.sv rtl/io/m2_315_5649.sv rtl/io/m2_93c46.sv \
-               rtl/sound/m2_i8251.sv rtl/sound/m2_sound_link.sv rtl/sound/m2_2a_snd_stub.sv
+               rtl/sound/m2_i8251.sv rtl/sound/m2_sound_link.sv rtl/sound/m2_2a_snd_stub.sv \
+               rtl/io/m2_comm.sv rtl/mem/m2_ddr3.sv   # R916: the link board (LINK_EN=1)
 
 
 
@@ -406,7 +407,7 @@ RLD_RTL := rtl/mem/m2_sdram.sv rtl/io/m2_rom_loader.sv sim/mem/sdram_model.sv si
 
 
 .PHONY: test test_m2_ym_timers test_m2_sndboard_ymstub test_m2_texel_bl_mip test_m2_span_tex_mip test_m2_span_tex_gc test_m2_raster_fill_mip test_m2_video_ovr test_m2_video_r826 test_m2_mpcm_level test_m2_mpcm_dual test_m2_sndboard_shared test_m2_backup test_m2_fb_wcomb test_m2_fbw_chain test_m2_sndboard test_m2_romload test_m2_rom_xtra test_m2_sdram test_m2_sdram13 test_m2_sdram128 test_m2_video_timing test_i960_dec test_i960_alu test_i960_alu_carrybug test_i960_regs test_i960_regs_ring test_i960_regs_miter test_i960_agu test_i960_ldst test_i960_lsu test_i960_icache test_i960_icache_r817 test_i960_muldiv test_i960_fpmul test_i960_fpadd test_i960_fpdiv test_i960_fpsqrt test_i960_fpmisc test_i960_fpcvt test_i960_top test_i960_top_irq test_i960_top_lat test_i960_rom test_m2_video_frame test_m2_cpu_bridge test_m2_cpu_sdram test_fx68k test_m2_ioboard test_m2_cab_inputs test_m2_315_5649 test_m2_vcop_guns test_m2_vcop_xhair test_m2_vcop_state test_m2_nv_save
-test: test_m2_handshake_cdc test_m2_texel test_m2_texel_bl4 test_m2_texel_bl8 test_m2_texel_bl48 test_m2_texel_bl_mip test_m2_texel_cdc test_m2_texel_cdc16 test_m2_span_tex test_m2_span_tex_ftb test_m2_span_tex_mip test_m2_span_tex_uvcl test_m2_span_tex_negz test_m2_raster_fill_mip test_m2_geo test_m2_wr_arb test_m2_pair_cache test_m2_eng_ra test_m2_quad_store test_m2_luma_map test_m2_raster3d test_m2_backup test_m2_sndlink test_m2_mpcm_level test_m2_mpcm_dual test_m2_ym_timers test_fx68k test_m2_sndboard test_m2_sndboard_shared test_m2_sndboard_ymstub test_m2_ioboard test_m2_cab_inputs test_m2_315_5649 test_m2_2a_inputs test_m2_rom_xtra2a test_m2_cpu_bridge_2a test_m2_vcop_guns test_m2_vcop2_guns test_m2_hotd_guns test_m2_vcop_xhair test_m2_gunflash2a test_m2_char_cdc test_m2_char_cache test_m2_sdram_x2 test_m2_sdram_cdc test_m2_romload test_m2_sdram test_m2_sdram13 test_m2_sdram128 test_m2_sdram128d test_m2_memtest test_m2_video_timing test_i960_dec test_i960_alu test_i960_regs test_i960_regs_ring test_i960_regs_miter test_i960_agu test_i960_ldst test_i960_lsu test_i960_icache test_i960_icache_r817 test_i960_muldiv test_i960_fpmul test_i960_fpadd test_i960_fpdiv test_i960_fpsqrt test_i960_fpmisc test_i960_fpcvt test_i960_top test_i960_top_fr test_i960_top_fx test_i960_top_ring test_i960_dcache test_i960_top_dc test_i960_fprem test_i960_top_irq test_i960_top_lat test_i960_rom test_m2_video_frame test_m2_cpu_bridge test_m2_cpu_sdram test_m2_nv_save test_m2_fill_dil
+test: test_m2_comm test_m2_handshake_cdc test_m2_texel test_m2_texel_bl4 test_m2_texel_bl8 test_m2_texel_bl48 test_m2_texel_bl_mip test_m2_texel_cdc test_m2_texel_cdc16 test_m2_span_tex test_m2_span_tex_ftb test_m2_span_tex_mip test_m2_span_tex_uvcl test_m2_span_tex_negz test_m2_raster_fill_mip test_m2_geo test_m2_wr_arb test_m2_pair_cache test_m2_eng_ra test_m2_quad_store test_m2_luma_map test_m2_raster3d test_m2_backup test_m2_sndlink test_m2_mpcm_level test_m2_mpcm_dual test_m2_ym_timers test_fx68k test_m2_sndboard test_m2_sndboard_shared test_m2_sndboard_ymstub test_m2_ioboard test_m2_cab_inputs test_m2_315_5649 test_m2_2a_inputs test_m2_rom_xtra2a test_m2_cpu_bridge_2a test_m2_vcop_guns test_m2_vcop2_guns test_m2_hotd_guns test_m2_vcop_xhair test_m2_gunflash2a test_m2_char_cdc test_m2_char_cache test_m2_sdram_x2 test_m2_sdram_cdc test_m2_romload test_m2_sdram test_m2_sdram13 test_m2_sdram128 test_m2_sdram128d test_m2_memtest test_m2_video_timing test_i960_dec test_i960_alu test_i960_regs test_i960_regs_ring test_i960_regs_miter test_i960_agu test_i960_ldst test_i960_lsu test_i960_icache test_i960_icache_r817 test_i960_muldiv test_i960_fpmul test_i960_fpadd test_i960_fpdiv test_i960_fpsqrt test_i960_fpmisc test_i960_fpcvt test_i960_top test_i960_top_fr test_i960_top_fx test_i960_top_ring test_i960_dcache test_i960_top_dc test_i960_fprem test_i960_top_irq test_i960_top_lat test_i960_rom test_m2_video_frame test_m2_cpu_bridge test_m2_cpu_sdram test_m2_nv_save test_m2_fill_dil
 
 test_i960_dec: obj_i960_dec/Vi960_dec
 	@echo "== test i960_dec"
@@ -1936,6 +1937,23 @@ obj_boot_rm/Vm2_boot_harness: $(BOOTSRC) sim/io/tb_m2_boot.cpp
 	  -Wno-SYNCASYNCNET -Wno-PINMISSING \
 	  -Wno-DECLFILENAME --Mdir obj_boot_rm -o Vm2_boot_harness \
 	  -CFLAGS "-O2" $(BOOTSRC) sim/io/tb_m2_boot.cpp
+
+# R916: the communication board (link play) -- m2_comm through the real
+# m2_ddr3_arb and m2_ddr3 to a DDRAM model, against the Daytona recomp's own
+# CommBoard (linux/m2link/recomp, verbatim) as the oracle. Sweeps BUSY 0-90%
+# and latency 1-120. +mem=FILE +run=S is the integration mode (with m2link).
+.PHONY: test_m2_comm
+test_m2_comm: obj_comm/Vm2_comm_harness
+	@echo "== test m2_comm (the link board's registers and RAM, against the recomp's CommBoard)"
+	@./obj_comm/Vm2_comm_harness $(TEST_ARGS)
+
+obj_comm/Vm2_comm_harness: rtl/io/m2_comm.sv rtl/mem/m2_ddr3_arb.sv rtl/mem/m2_ddr3.sv \
+                           sim/io/m2_comm_harness.sv sim/io/tb_m2_comm.cpp linux/m2link/test/fake_game.h \
+                           linux/m2link/recomp/runtime/comm_board.cpp linux/m2link/recomp/runtime/comm_board.h
+	$(VBUILD) --top-module m2_comm_harness -Wno-UNUSEDSIGNAL -Wno-PINCONNECTEMPTY --Mdir obj_comm -o Vm2_comm_harness \
+	  -CFLAGS "-O2 -std=c++17 -I$(CURDIR)/linux/m2link/recomp" \
+	  rtl/io/m2_comm.sv rtl/mem/m2_ddr3_arb.sv rtl/mem/m2_ddr3.sv sim/io/m2_comm_harness.sv \
+	  sim/io/tb_m2_comm.cpp $(CURDIR)/linux/m2link/recomp/runtime/comm_board.cpp
 
 test_m2_sndlink: obj_sndlink/Vm2_sndlink_harness
 	@echo "== test m2_sndlink (the sound board serial link, against MAME's bytes)"
